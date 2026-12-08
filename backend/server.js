@@ -1,0 +1,22 @@
+import "dotenv/config";
+import express from "express";
+import cors from "cors";
+import { api } from "./rotas/api.js";
+import { ErroApi, tratarErro } from "./erros.js";
+import { enviarContato, login, registrar } from "./controladores/legado.js";
+
+const app = express();
+const porta = Number(process.env.PORT ?? 3000);
+app.use(cors({ origin: process.env.FRONTEND_ORIGIN ?? "http://localhost:5173" }));
+app.use(express.json({ limit: "100kb" }));
+app.get("/health", (_req, res) => res.json({ status: "ok" }));
+app.use("/api", api);
+app.post("/api/login", login);
+app.post("/api/registro", registrar);
+app.post("/api/contato", enviarContato);
+app.post("/login", login);
+app.post("/register", registrar);
+app.post("/send-email", enviarContato);
+app.use((_req, _res, next) => next(new ErroApi(404, "Rota não encontrada.")));
+app.use(tratarErro);
+app.listen(porta, () => console.log("API NAF em http://localhost:" + porta));

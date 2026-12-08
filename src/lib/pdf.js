@@ -1,13 +1,55 @@
-import { brl, nomeProfissao } from "./calculos";
-const esc = (value) => String(value).replace(/[\\()]/g, "\\$&").replace(/[^\x20-\x7E]/g, "?");
+import { jsPDF } from "jspdf";
+import { baixar, brl, data, pct } from "./formatacao";
+
 export function baixarPdf(r) {
-  const now = new Date().toLocaleString("pt-BR");
-  const max = Math.max(r.pf.total, r.pj.total, 1); const pf = Math.round((r.pf.total / max) * 180), pj = Math.round((r.pj.total / max) * 180);
-  const lines = ["NAF - Universidade Christus", "Comparativo tributario PF x PJ", `Emitido em: ${now}`, "Valores estimados; nao substituem orientacao contábil.", "", `Profissao: ${nomeProfissao(r.inputs.profissao)}`, `Renda mensal: ${brl(r.inputs.renda)}   Custos: ${brl(r.inputs.custos)}`, "", "MEMORIA PF", `Base: ${brl(r.pf.base)} | Aliquota: ${(r.pf.aliquota * 100).toFixed(1)}% | Deducao: ${brl(r.pf.deducao)}`, `IRPF estimado: ${brl(r.pf.total)}`, "", "MEMORIA PJ", `Simples: base ${brl(r.inputs.renda)} x ${(r.pj.aliquotaSimples * 100).toFixed(1)}% = ${brl(r.pj.simples)}`, `INSS: base pro-labore ${brl(r.pj.proLabore)} x 11% = ${brl(r.pj.inss)}`, `Anexo aplicado: ${r.anexo}${r.fatorR !== null ? ` | Fator R: ${(r.fatorR * 100).toFixed(2)}%` : ""}`, `Total PJ: ${brl(r.pj.total)}`, "", `Opcao mais vantajosa: ${r.maisVantajoso} | Diferenca: ${brl(r.diferenca)}`, "", "GRAFICO COMPARATIVO", `PF ${brl(r.pf.total)}   PJ ${brl(r.pj.total)}`];
-  const text = lines.map((line, i) => `BT /F1 ${i < 2 ? 16 : 10} Tf 50 ${780 - i * 20} Td (${esc(line)}) Tj ET`).join("\n");
-  const stream = `${text}\n0.20 0.35 0.65 rg 50 365 ${pf} 16 re f\n0.10 0.55 0.35 rg 50 330 ${pj} 16 re f\nBT /F1 9 Tf 240 368 Td (PF) Tj ET\nBT /F1 9 Tf 240 333 Td (PJ) Tj ET`;
-  const objects = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>", `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"];
-  let pdf = "%PDF-1.4\n", offsets = [0]; objects.forEach((o, i) => { offsets.push(pdf.length); pdf += `${i + 1} 0 obj\n${o}\nendobj\n`; }); const start = pdf.length;
-  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.slice(1).map((o) => `${String(o).padStart(10, "0")} 00000 n `).join("\n")}\ntrailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${start}\n%%EOF`;
-  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([pdf], { type: "application/pdf" })); a.download = "comparativo-naf.pdf"; a.click(); URL.revokeObjectURL(a.href);
+  const pdf = new jsPDF();
+  const margem = 15;
+  let y = 20;
+
+  function texto(valor, tamanho = 10, negrito = false) {
+    pdf.setFont("helvetica", negrito ? "bold" : "normal");
+    pdf.setFontSize(tamanho);
+    const linhas = pdf.splitTextToSize(valor, 180);
+    if (y + linhas.length * 5 > 277) {
+      pdf.addPage();
+      y = 20;
+    }
+    pdf.text(linhas, margem, y);
+    y += linhas.length * 5 + 2;
+  }
+
+  texto("NAF | Universidade Christus", 16, true);
+  texto("Comparativo tributário PF e PJ", 14, true);
+  texto("Emissão: " + data(new Date()) + " (horário de Fortaleza)");
+  texto("Os valores são estimativos e não substituem orientação profissional.");
+  texto(r.profissao + " | Renda: " + brl(r.inputs.renda) + " | Custos: " + brl(r.inputs.custos));
+  texto(r.anexo + (r.fatorR === null ? "" : " | Fator R estimado: " + pct(r.fatorR)));
+  texto(r.maisVantajoso === "Empate" ? "Resultado: empate" : "Menor carga: " + r.maisVantajoso + " | Diferença: " + brl(r.diferenca));
+  y += 4;
+
+  texto("Gráfico comparativo dos tributos", 12, true);
+  const maximo = Math.max(r.pf.total, r.pj.total, 1);
+  for (const [regime, valor, cor] of [["PF", r.pf.total, "#0964ad"], ["PJ", r.pj.total, "#137c5b"]]) {
+    texto(regime + "  " + brl(valor));
+    pdf.setFillColor("#e0e6ed");
+    pdf.rect(margem, y - 3, 180, 4, "F");
+    if (valor > 0) {
+      pdf.setFillColor(cor);
+      pdf.rect(margem, y - 3, 180 * valor / maximo, 4, "F");
+    }
+    y += 8;
+  }
+
+  for (const [nome, regime] of [["Pessoa Física", r.pf], ["Pessoa Jurídica", r.pj]]) {
+    texto("Memória de cálculo — " + nome, 12, true);
+    for (const item of regime.memoria) {
+      texto(item.tributo + " | Base: " + brl(item.base) + " | Alíquota: " + pct(item.aliquota) + " | Valor: " + brl(item.valor));
+      if (item.deducao) texto("Parcela a deduzir: " + brl(item.deducao));
+      if (item.redutor) texto("Redutor de 2026: " + brl(item.redutor));
+      if (item.aliquotaReferencia !== undefined) texto("Alíquota de referência: " + pct(item.aliquotaReferencia));
+    }
+    y += 4;
+  }
+
+  baixar(pdf.output("blob"), "comparativo-naf.pdf");
 }
